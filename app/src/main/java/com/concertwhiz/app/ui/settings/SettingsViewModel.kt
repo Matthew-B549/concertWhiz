@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.concertwhiz.app.core.config.ApiKeyProvider
 import com.concertwhiz.app.core.location.LocationHelper
+import com.concertwhiz.app.core.notification.TourAlertCheckResult
+import com.concertwhiz.app.core.notification.TourAlertManager
+import com.concertwhiz.app.core.notification.TourNotificationHelper
 import com.concertwhiz.app.domain.model.LocationSettings
 import com.concertwhiz.app.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -18,11 +21,13 @@ data class SettingsUiState(
     val settings: LocationSettings = LocationSettings(),
     val cityQuery: String = "",
     val isResolvingLocation: Boolean = false,
+    val isCheckingTours: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val hasSeatGeekKey: Boolean = false,
     val hasSongkickKey: Boolean = false,
-    val hasSetlistFmKey: Boolean = false
+    val hasSetlistFmKey: Boolean = false,
+    val hasAnyConcertProviderKey: Boolean = false
 )
 
 data class PresetCity(
@@ -36,7 +41,9 @@ data class PresetCity(
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val locationHelper: LocationHelper,
-    private val apiKeyProvider: ApiKeyProvider
+    private val apiKeyProvider: ApiKeyProvider,
+    private val tourAlertManager: TourAlertManager,
+    private val tourNotificationHelper: TourNotificationHelper
 ) : ViewModel() {
 
     val presetCities = listOf(
@@ -53,7 +60,8 @@ class SettingsViewModel @Inject constructor(
         SettingsUiState(
             hasSeatGeekKey = apiKeyProvider.hasSeatGeekKey,
             hasSongkickKey = apiKeyProvider.hasSongkickKey,
-            hasSetlistFmKey = apiKeyProvider.hasSetlistFmKey
+            hasSetlistFmKey = apiKeyProvider.hasSetlistFmKey,
+            hasAnyConcertProviderKey = apiKeyProvider.hasAnyConcertProviderKey
         )
     )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -160,6 +168,106 @@ class SettingsViewModel @Inject constructor(
     fun onMockModeToggle(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.updateUseMockData(enabled)
+        }
+    }
+
+    fun onTourNotificationsToggle(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateTourNotificationsEnabled(enabled)
+            tourAlertManager.syncSchedule(enabled)
+            val message = when {
+                !enabled -> "Upcoming tour notifications turned off."
+                !apiKeyProvider.hasAnyConcertProviderKey ->
+                    "Tour notifications enabled. Live alerts will activate once a concert API key is configured."
+                else -> "Tour notifications enabled. We'll check for upcoming tours in the background."
+            }
+            _uiState.update { it.copy(statusMessage = message, errorMessage = null) }
+        }
+    }
+
+    fun onNotifyPinnedOnlyToggle(pinnedOnly: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.updateNotifyPinnedArtistsOnly(pinnedOnly)
+        }
+    }
+
+    fun onNotificationPermissionDenied() {
+        _uiState.update {
+            it.copy(
+                errorMessage = "Notification permission was denied. Enable notifications in Android Settings to receive tour alerts.",
+                statusMessage = null
+            )
+        }
+    }
+
+    fun checkForFavoriteToursNow() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingTours = true, statusMessage = null, errorMessage = null) }
+            when (val result = tourAlertManager.checkAndNotify(ignoreDisabledFlag = true)) {
+                is TourAlertCheckResult.ApiNotConfigured -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingTours = false,
+                            errorMessage = "No concert API key is configured yet. Add a SeatGeek or Songkick key in local.properties to check live tours."
+                        )
+                    }
+                }
+                is TourAlertCheckResult.NotificationPermissionMissing -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingTours = false,
+                            errorMessage = "Notifications are disabled for Concert Whiz. Grant notification permission to receive tour alerts."
+                        )
+                    }
+                }
+                is TourAlertCheckResult.NoNewTours -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingTours = false,
+                            statusMessage = "Checked upcoming shows — no new tours found for your favorited artists."
+                        )
+                    }
+                }
+                is TourAlertCheckResult.Notified -> {
+                    val artistsText = result.artistNames.take(3).joinToString(", ")
+                    _uiState.update {
+                        it.copy(
+                            isCheckingTours = false,
+                            statusMessage = "Sent alert for ${result.count} upcoming show(s): $artistsText."
+                        )
+                    }
+                }
+                is TourAlertCheckResult.Failed -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingTours = false,
+                            errorMessage = "Tour check failed: ${result.message}"
+                        )
+                    }
+                }
+                is TourAlertCheckResult.Disabled -> {
+                    _uiState.update { it.copy(isCheckingTours = false) }
+                }
+            }
+        }
+    }
+
+    fun sendTestTourNotification() {
+        val posted = tourNotificationHelper.sendTestNotification()
+        if (posted) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Test tour alert sent. Check your notification shade.",
+                    errorMessage = null
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Unable to post notification. Please grant notification permission for Concert Whiz.",
+                    statusMessage = null
+                )
+            }
         }
     }
 }

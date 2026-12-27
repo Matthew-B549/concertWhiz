@@ -31,6 +31,8 @@ class UserPreferencesDataStore @Inject constructor(
         val USE_CURRENT_LOCATION = booleanPreferencesKey("use_current_location")
         val LASTFM_USERNAME = stringPreferencesKey("lastfm_username")
         val USE_MOCK_DATA = booleanPreferencesKey("use_mock_data")
+        val TOUR_NOTIFICATIONS_ENABLED = booleanPreferencesKey("tour_notifications_enabled")
+        val NOTIFY_PINNED_ARTISTS_ONLY = booleanPreferencesKey("notify_pinned_artists_only")
     }
 
     val settingsFlow: Flow<LocationSettings> = context.dataStore.data.map { prefs ->
@@ -42,7 +44,9 @@ class UserPreferencesDataStore @Inject constructor(
             radiusMiles = prefs[Keys.RADIUS_MILES] ?: 50,
             useCurrentLocation = prefs[Keys.USE_CURRENT_LOCATION] ?: false,
             lastFmUsername = prefs[Keys.LASTFM_USERNAME] ?: "",
-            useMockData = prefs[Keys.USE_MOCK_DATA] ?: false
+            useMockData = prefs[Keys.USE_MOCK_DATA] ?: false,
+            tourNotificationsEnabled = prefs[Keys.TOUR_NOTIFICATIONS_ENABLED] ?: true,
+            notifyPinnedArtistsOnly = prefs[Keys.NOTIFY_PINNED_ARTISTS_ONLY] ?: false
         )
     }
 
@@ -77,6 +81,18 @@ class UserPreferencesDataStore @Inject constructor(
     suspend fun updateUseMockData(useMockData: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.USE_MOCK_DATA] = useMockData
+        }
+    }
+
+    suspend fun updateTourNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TOUR_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateNotifyPinnedArtistsOnly(pinnedOnly: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.NOTIFY_PINNED_ARTISTS_ONLY] = pinnedOnly
         }
     }
 }

@@ -8,7 +8,9 @@ data class LocationSettings(
     val radiusMiles: Int = 50,
     val useCurrentLocation: Boolean = false,
     val lastFmUsername: String = "",
-    val useMockData: Boolean = false
+    val useMockData: Boolean = false,
+    val tourNotificationsEnabled: Boolean = true,
+    val notifyPinnedArtistsOnly: Boolean = false
 ) {
     val displayLocation: String
         get() = if (region.isNotBlank()) "$cityName, $region" else cityName

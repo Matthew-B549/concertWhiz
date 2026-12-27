@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.concertwhiz.app.data.local.db.ArtistDao
 import com.concertwhiz.app.data.local.db.CachedConcertDao
 import com.concertwhiz.app.data.local.db.ConcertWhizDatabase
+import com.concertwhiz.app.data.local.db.NotifiedTourDao
 import com.concertwhiz.app.data.local.db.SongDao
 import dagger.Module
 import dagger.Provides
@@ -80,6 +81,23 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `notified_tours` (
+                    `eventId` TEXT NOT NULL,
+                    `artistName` TEXT NOT NULL,
+                    `eventName` TEXT NOT NULL,
+                    `localDate` TEXT NOT NULL,
+                    `notifiedAtEpochMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`eventId`)
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): ConcertWhizDatabase =
@@ -88,7 +106,15 @@ object DatabaseModule {
             ConcertWhizDatabase::class.java,
             "concert_whiz.db"
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(
+                MIGRATION_1_2,
+                MIGRATION_2_3,
+                MIGRATION_1_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7
+            )
             .build()
 
     @Provides
@@ -99,4 +125,7 @@ object DatabaseModule {
 
     @Provides
     fun provideSongDao(db: ConcertWhizDatabase): SongDao = db.songDao()
+
+    @Provides
+    fun provideNotifiedTourDao(db: ConcertWhizDatabase): NotifiedTourDao = db.notifiedTourDao()
 }

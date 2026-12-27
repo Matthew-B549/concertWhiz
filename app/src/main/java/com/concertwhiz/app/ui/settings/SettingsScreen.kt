@@ -1,8 +1,11 @@
 package com.concertwhiz.app.ui.settings
 
 import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
@@ -34,6 +38,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -82,6 +87,36 @@ fun SettingsScreen(
         }
     }
 
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingNotificationAction
+        pendingNotificationAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            viewModel.onNotificationPermissionDenied()
+        }
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            action()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            action()
+        } else {
+            pendingNotificationAction = action
+            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -91,7 +126,7 @@ fun SettingsScreen(
             title = { Text("Settings", style = MaterialTheme.typography.headlineMedium) }
         )
 
-        if (state.isResolvingLocation) {
+        if (state.isResolvingLocation || state.isCheckingTours) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
@@ -210,6 +245,128 @@ fun SettingsScreen(
                     ) {
                         Text("10 mi", style = MaterialTheme.typography.labelMedium)
                         Text("200 mi", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            // Favorite Artist Tour Alerts Card
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Favorite Artist Tour Alerts", style = MaterialTheme.typography.titleLarge)
+                        val badgeText = when {
+                            !state.settings.tourNotificationsEnabled -> "Off"
+                            !state.hasAnyConcertProviderKey -> "API Pending"
+                            else -> "Active"
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = when {
+                                state.settings.tourNotificationsEnabled && state.hasAnyConcertProviderKey ->
+                                    MaterialTheme.colorScheme.tertiary
+                                state.settings.tourNotificationsEnabled ->
+                                    MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Notify for Upcoming Tours", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Periodically checks for upcoming shows from your favorited artists within your travel radius.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = state.settings.tourNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) {
+                                    runWithNotificationPermission {
+                                        viewModel.onTourNotificationsToggle(true)
+                                    }
+                                } else {
+                                    viewModel.onTourNotificationsToggle(false)
+                                }
+                            }
+                        )
+                    }
+
+                    if (state.settings.tourNotificationsEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pinned Favorites Only", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Only alert for pinned artists instead of all followed artists.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Switch(
+                                checked = state.settings.notifyPinnedArtistsOnly,
+                                onCheckedChange = viewModel::onNotifyPinnedOnlyToggle
+                            )
+                        }
+                    }
+
+                    if (!state.hasAnyConcertProviderKey) {
+                        Text(
+                            text = "No concert API key is configured yet. Live tour checks will start automatically once a SeatGeek or Songkick key is added to local.properties.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                runWithNotificationPermission {
+                                    viewModel.checkForFavoriteToursNow()
+                                }
+                            },
+                            enabled = !state.isCheckingTours,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Check Now")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runWithNotificationPermission {
+                                    viewModel.sendTestTourNotification()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Test Alert")
+                        }
                     }
                 }
             }

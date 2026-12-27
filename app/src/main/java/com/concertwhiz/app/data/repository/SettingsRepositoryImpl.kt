@@ -30,4 +30,10 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun updateUseMockData(useMockData: Boolean) =
         dataStore.updateUseMockData(useMockData)
+
+    override suspend fun updateTourNotificationsEnabled(enabled: Boolean) =
+        dataStore.updateTourNotificationsEnabled(enabled)
+
+    override suspend fun updateNotifyPinnedArtistsOnly(pinnedOnly: Boolean) =
+        dataStore.updateNotifyPinnedArtistsOnly(pinnedOnly)
 }

@@ -56,4 +56,6 @@ interface SettingsRepository {
     suspend fun updateRadiusMiles(radiusMiles: Int)
     suspend fun updateLastFmUsername(username: String)
     suspend fun updateUseMockData(useMockData: Boolean)
+    suspend fun updateTourNotificationsEnabled(enabled: Boolean)
+    suspend fun updateNotifyPinnedArtistsOnly(pinnedOnly: Boolean)
 }
