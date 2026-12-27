@@ -1,0 +1,13 @@
+# Copy this file to local.properties and fill in your API keys.
+# Never commit local.properties to version control.
+# When concert API keys are left blank, Concert Whiz automatically runs in Mock Data mode.
+
+# SeatGeek API (https://seatgeek.com/account/develop)
+SEATGEEK_CLIENT_ID=
+SEATGEEK_CLIENT_SECRET=
+
+# Songkick API (optional stubbed adapter)
+SONGKICK_API_KEY=
+
+# Setlist.fm API (https://api.setlist.fm/docs/1.0/index.html)
+SETLISTFM_API_KEY=
