@@ -2,6 +2,15 @@
 
 An Android app (Kotlin + Jetpack Compose + Material 3, MVVM) that recommends and searches upcoming local concerts based on your music taste.
 
+## Download
+
+- **[Download Latest APK (GitHub Releases)](https://github.com/Matthew-B549/concertWhiz/releases/latest)** — grab the latest Android release build (once published).
+- **[Download Source Code (ZIP)](https://github.com/Matthew-B549/concertWhiz/archive/refs/heads/main.zip)** — download the full project directly from GitHub.
+- **Clone via Git:**
+  ```bash
+  git clone https://github.com/Matthew-B549/concertWhiz.git
+  ```
+
 ## Setup
 
 1. Open this project in **Android Studio** (or build via CLI with Gradle 9.6 / JDK 17+).
