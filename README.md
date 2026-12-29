@@ -4,7 +4,7 @@ An Android app (Kotlin + Jetpack Compose + Material 3, MVVM) that recommends and
 
 ## Download
 
-- **[Download Latest APK (Direct 1-Click Download)](https://github.com/Matthew-B549/concertWhiz/releases/latest/download/ConcertWhiz.apk)** — install directly on Android (API 26+).
+- **[Download Latest APK — v1.0.2 (Direct 1-Click Download)](https://github.com/Matthew-B549/concertWhiz/releases/latest/download/ConcertWhiz-v1.0.2.apk)** — install directly on Android (API 26+).
 - **[All Releases & Release Notes](https://github.com/Matthew-B549/concertWhiz/releases/latest)** — browse GitHub Releases.
 - **[Download Source Code (ZIP)](https://github.com/Matthew-B549/concertWhiz/archive/refs/heads/main.zip)** — download the full project directly from GitHub.
 - **Clone via Git:**
