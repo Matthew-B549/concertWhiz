@@ -5,6 +5,8 @@ import com.concertwhiz.app.core.util.AppError
 import com.concertwhiz.app.core.util.AppResult
 import com.concertwhiz.app.data.local.db.ArtistDao
 import com.concertwhiz.app.data.local.db.ArtistEntity
+import com.concertwhiz.app.data.local.db.MonthlyListeningDao
+import com.concertwhiz.app.data.local.db.MonthlyListeningEntity
 import com.concertwhiz.app.data.local.db.SongDao
 import com.concertwhiz.app.data.local.db.SongEntity
 import com.concertwhiz.app.data.remote.artwork.ItunesArtworkApi
@@ -14,6 +16,8 @@ import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.ArtistRelationship
 import com.concertwhiz.app.domain.model.ArtistSource
 import com.concertwhiz.app.domain.model.BulkImportStats
+import com.concertwhiz.app.domain.model.ListeningItemType
+import com.concertwhiz.app.domain.model.MonthlyListeningRecord
 import com.concertwhiz.app.domain.model.SongProfile
 import com.concertwhiz.app.domain.model.normalizeArtistName
 import com.concertwhiz.app.domain.model.normalizeSongKey
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
+import java.time.YearMonth
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +44,7 @@ import javax.inject.Singleton
 class ArtistRepositoryImpl @Inject constructor(
     private val artistDao: ArtistDao,
     private val songDao: SongDao,
+    private val monthlyListeningDao: MonthlyListeningDao,
     private val itunesArtworkApi: ItunesArtworkApi,
     private val lastFmApi: LastFmApi,
     private val apiKeyProvider: ApiKeyProvider,
@@ -59,6 +65,42 @@ class ArtistRepositoryImpl @Inject constructor(
 
     override fun observeAllSongs(): Flow<List<SongProfile>> =
         songDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeMonthlyListening(): Flow<List<MonthlyListeningRecord>> =
+        monthlyListeningDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun bulkImportMonthlyListening(
+        records: List<MonthlyListeningRecord>
+    ): BulkImportStats {
+        var added = 0
+        var updated = 0
+        var skipped = 0
+        for (record in records) {
+            val existing = monthlyListeningDao.findByKey(
+                yearMonth = record.yearMonth,
+                itemType = record.itemType.name,
+                normalizedKey = record.normalizedKey
+            )
+            if (existing == null) {
+                monthlyListeningDao.upsert(MonthlyListeningEntity.fromDomain(record))
+                added++
+            } else {
+                // Uses maxOf so re-importing the same Takeout file never double-counts any month.
+                val merged = existing.copy(
+                    playCount = maxOf(existing.playCount, record.playCount),
+                    artworkUrl = existing.artworkUrl ?: record.artworkUrl,
+                    youtubeVideoId = existing.youtubeVideoId ?: record.youtubeVideoId
+                )
+                if (merged != existing) {
+                    monthlyListeningDao.upsert(merged)
+                    updated++
+                } else {
+                    skipped++
+                }
+            }
+        }
+        return BulkImportStats(added = added, updated = updated, skipped = skipped)
+    }
 
     override suspend fun removeSong(songId: Long) {
         songDao.deleteById(songId)
@@ -264,13 +306,26 @@ class ArtistRepositoryImpl @Inject constructor(
             )
         }
 
+        // Record month/year-only listening count (YYYY-MM, never exact timestamps)
+        val currentYearMonth = YearMonth.now().toString()
+        incrementMonthlyRecord(
+            yearMonth = currentYearMonth,
+            itemType = ListeningItemType.ARTIST,
+            normalizedKey = norm,
+            displayName = cleanedArtist,
+            artistName = cleanedArtist,
+            artworkUrl = existing?.imageUrl
+        )
+
         val cleanedTitle = trackTitle?.trim().orEmpty()
         if (cleanedTitle.isNotBlank()) {
             val songKey = normalizeSongKey(cleanedArtist, cleanedTitle)
             val existingSong = songDao.findByNormalizedKey(songKey)
+            var resolvedArt = existingSong?.artworkUrl
             if (existingSong == null) {
                 val meta = fetchItunesMetadata("$cleanedArtist $cleanedTitle") as? MetadataOutcome.Found
                 val art = meta?.artworkUrl
+                resolvedArt = art
                 songDao.upsert(
                     SongEntity.fromDomain(
                         SongProfile(
@@ -294,6 +349,45 @@ class ArtistRepositoryImpl @Inject constructor(
             } else {
                 songDao.upsert(existingSong.copy(playCount = existingSong.playCount + 1))
             }
+            incrementMonthlyRecord(
+                yearMonth = currentYearMonth,
+                itemType = ListeningItemType.SONG,
+                normalizedKey = songKey,
+                displayName = cleanedTitle,
+                artistName = cleanedArtist,
+                artworkUrl = resolvedArt
+            )
+        }
+    }
+
+    private suspend fun incrementMonthlyRecord(
+        yearMonth: String,
+        itemType: ListeningItemType,
+        normalizedKey: String,
+        displayName: String,
+        artistName: String,
+        artworkUrl: String?
+    ) {
+        val existing = monthlyListeningDao.findByKey(yearMonth, itemType.name, normalizedKey)
+        if (existing == null) {
+            monthlyListeningDao.upsert(
+                MonthlyListeningEntity(
+                    yearMonth = yearMonth,
+                    itemType = itemType.name,
+                    normalizedKey = normalizedKey,
+                    displayName = displayName,
+                    artistName = artistName,
+                    playCount = 1,
+                    artworkUrl = artworkUrl
+                )
+            )
+        } else {
+            monthlyListeningDao.upsert(
+                existing.copy(
+                    playCount = existing.playCount + 1,
+                    artworkUrl = existing.artworkUrl ?: artworkUrl
+                )
+            )
         }
     }
 

@@ -3,6 +3,8 @@ package com.concertwhiz.app
 import com.concertwhiz.app.core.config.ApiKeyProvider
 import com.concertwhiz.app.data.local.db.ArtistDao
 import com.concertwhiz.app.data.local.db.ArtistEntity
+import com.concertwhiz.app.data.local.db.MonthlyListeningDao
+import com.concertwhiz.app.data.local.db.MonthlyListeningEntity
 import com.concertwhiz.app.data.local.db.SongDao
 import com.concertwhiz.app.data.local.db.SongEntity
 import com.concertwhiz.app.data.remote.artwork.ItunesArtworkApi
@@ -15,6 +17,8 @@ import com.concertwhiz.app.data.remote.mock.MockConcertProvider
 import com.concertwhiz.app.data.repository.ArtistRepositoryImpl
 import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.ArtistSource
+import com.concertwhiz.app.domain.model.ListeningItemType
+import com.concertwhiz.app.domain.model.MonthlyListeningRecord
 import com.concertwhiz.app.domain.model.SongProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +70,27 @@ class ArtistBulkImportDeduplicationTest {
         override suspend fun deleteById(songId: Long) = Unit
     }
 
+    private class FakeMonthlyListeningDao : MonthlyListeningDao {
+        val items = LinkedHashMap<String, MonthlyListeningEntity>()
+        private var nextId = 1L
+
+        override fun observeAll(): Flow<List<MonthlyListeningEntity>> =
+            MutableStateFlow(items.values.toList())
+
+        override suspend fun findByKey(
+            yearMonth: String,
+            itemType: String,
+            normalizedKey: String
+        ): MonthlyListeningEntity? = items["$yearMonth|$itemType|$normalizedKey"]
+
+        override suspend fun upsert(entity: MonthlyListeningEntity): Long {
+            val id = if (entity.id == 0L) nextId++ else entity.id
+            val key = "${entity.yearMonth}|${entity.itemType}|${entity.normalizedKey}"
+            items[key] = entity.copy(id = id)
+            return id
+        }
+    }
+
     private val dummyItunes = object : ItunesArtworkApi {
         override suspend fun searchArtwork(term: String, media: String, entity: String, limit: Int): ItunesSearchResponse =
             ItunesSearchResponse()
@@ -84,9 +109,11 @@ class ArtistBulkImportDeduplicationTest {
     fun `importing the same Takeout artists and songs multiple times does not double count`() = runTest {
         val artistDao = FakeArtistDao()
         val songDao = FakeSongDao()
+        val monthlyDao = FakeMonthlyListeningDao()
         val repo = ArtistRepositoryImpl(
             artistDao = artistDao,
             songDao = songDao,
+            monthlyListeningDao = monthlyDao,
             itunesArtworkApi = dummyItunes,
             lastFmApi = dummyLastFm,
             apiKeyProvider = ApiKeyProvider(),
@@ -126,5 +153,24 @@ class ArtistBulkImportDeduplicationTest {
         assertEquals(0, newerArtists.added)
         assertEquals(1, newerArtists.updated)
         assertEquals(50, artistDao.findByNormalizedName("tameimpala")?.playCount)
+
+        // Monthly timeline records also deduplicate via maxOf on re-import
+        val monthly = listOf(
+            MonthlyListeningRecord(
+                yearMonth = "2026-12",
+                itemType = ListeningItemType.ARTIST,
+                normalizedKey = "tameimpala",
+                displayName = "Tame Impala",
+                artistName = "Tame Impala",
+                playCount = 15
+            )
+        )
+        val m1 = repo.bulkImportMonthlyListening(monthly)
+        val m2 = repo.bulkImportMonthlyListening(monthly)
+        assertEquals(1, m1.added)
+        assertEquals(0, m2.added)
+        assertEquals(0, m2.updated)
+        assertEquals(1, m2.skipped)
+        assertEquals(15, monthlyDao.findByKey("2026-12", "ARTIST", "tameimpala")?.playCount)
     }
 }

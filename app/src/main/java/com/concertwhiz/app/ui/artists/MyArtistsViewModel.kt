@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.concertwhiz.app.core.util.AppResult
 import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.ArtistSource
+import com.concertwhiz.app.domain.model.BulkImportStats
+import com.concertwhiz.app.domain.model.MonthlyListeningRecord
 import com.concertwhiz.app.domain.model.SongProfile
 import com.concertwhiz.app.domain.model.normalizeArtistName
 import com.concertwhiz.app.domain.repository.ArtistRepository
@@ -44,6 +46,7 @@ data class MyArtistsUiState(
     val followedArtists: List<ArtistProfile> = emptyList(),
     val similarArtists: List<ArtistProfile> = emptyList(),
     val songs: List<SongProfile> = emptyList(),
+    val monthlyRecords: List<MonthlyListeningRecord> = emptyList(),
     val searchQuery: String = "",
     val selectedArtist: ArtistProfile? = null,
     val stats: TasteStats = TasteStats(),
@@ -97,10 +100,19 @@ class MyArtistsViewModel @Inject constructor(
             combine(
                 artistRepository.observeFollowedArtists(),
                 artistRepository.observeSimilarArtists(),
-                artistRepository.observeAllSongs()
-            ) { followed, similar, songs ->
-                Triple(followed, similar, songs)
-            }.collect { (followed, similar, songs) ->
+                artistRepository.observeAllSongs(),
+                artistRepository.observeMonthlyListening()
+            ) { followed, similar, songs, monthly ->
+                listOf(followed, similar, songs, monthly)
+            }.collect { combined ->
+                @Suppress("UNCHECKED_CAST")
+                val followed = combined[0] as List<ArtistProfile>
+                @Suppress("UNCHECKED_CAST")
+                val similar = combined[1] as List<ArtistProfile>
+                @Suppress("UNCHECKED_CAST")
+                val songs = combined[2] as List<SongProfile>
+                @Suppress("UNCHECKED_CAST")
+                val monthly = combined[3] as List<MonthlyListeningRecord>
                 val stats = computeStats(followed, songs)
                 _uiState.update { current ->
                     val updatedSelected = current.selectedArtist?.let { sel ->
@@ -110,6 +122,7 @@ class MyArtistsViewModel @Inject constructor(
                         followedArtists = followed,
                         similarArtists = similar,
                         songs = songs,
+                        monthlyRecords = monthly,
                         selectedArtist = updatedSelected,
                         stats = stats
                     )
@@ -241,25 +254,34 @@ class MyArtistsViewModel @Inject constructor(
                     val songStats = if (parsed.songs.isNotEmpty()) {
                         artistRepository.bulkImportSongs(parsed.songs)
                     } else {
-                        com.concertwhiz.app.domain.model.BulkImportStats()
+                        BulkImportStats()
+                    }
+                    val monthlyStats = if (parsed.monthlyRecords.isNotEmpty()) {
+                        artistRepository.bulkImportMonthlyListening(parsed.monthlyRecords)
+                    } else {
+                        BulkImportStats()
                     }
                     artistRepository.startBackgroundArtworkSync()
 
                     val nothingChanged = artistStats.added == 0 &&
                         artistStats.updated == 0 &&
                         songStats.added == 0 &&
-                        songStats.updated == 0
+                        songStats.updated == 0 &&
+                        monthlyStats.added == 0 &&
+                        monthlyStats.updated == 0
 
                     val message = if (nothingChanged) {
-                        "Already imported — no new artists or plays added (duplicates skipped)."
+                        "Already imported — no new artists, songs, or timeline entries added (duplicates skipped)."
                     } else {
                         val parts = buildList {
                             if (artistStats.added > 0) add("${artistStats.added} new artists")
                             if (artistStats.updated > 0) add("${artistStats.updated} updated artists")
                             if (songStats.added > 0) add("${songStats.added} new songs")
                             if (songStats.updated > 0) add("${songStats.updated} updated songs")
+                            val timelineChanges = monthlyStats.added + monthlyStats.updated
+                            if (timelineChanges > 0) add("$timelineChanges timeline entries")
                         }
-                        val skippedTotal = artistStats.skipped + songStats.skipped
+                        val skippedTotal = artistStats.skipped + songStats.skipped + monthlyStats.skipped
                         val suffix = if (skippedTotal > 0) " (duplicates skipped)" else ""
                         "Imported ${parts.joinToString(", ")} from YouTube Music$suffix."
                     }

@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.concertwhiz.app.data.local.db.ArtistDao
 import com.concertwhiz.app.data.local.db.CachedConcertDao
 import com.concertwhiz.app.data.local.db.ConcertWhizDatabase
+import com.concertwhiz.app.data.local.db.MonthlyListeningDao
 import com.concertwhiz.app.data.local.db.NotifiedTourDao
 import com.concertwhiz.app.data.local.db.SongDao
 import dagger.Module
@@ -98,6 +99,36 @@ object DatabaseModule {
         }
     }
 
+    private val MIGRATION_7_8 = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `monthly_listening` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `yearMonth` TEXT NOT NULL,
+                    `itemType` TEXT NOT NULL,
+                    `normalizedKey` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `artistName` TEXT NOT NULL,
+                    `playCount` INTEGER NOT NULL,
+                    `artworkUrl` TEXT,
+                    `youtubeVideoId` TEXT
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_monthly_listening_yearMonth_itemType_normalizedKey` ON `monthly_listening` (`yearMonth`, `itemType`, `normalizedKey`)"
+            )
+        }
+    }
+
+    private val MIGRATION_8_9 = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // Clean up any false-positive pre-2018 dates parsed from song titles in v8
+            db.execSQL("DELETE FROM `monthly_listening` WHERE `yearMonth` < '2018-01'")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): ConcertWhizDatabase =
@@ -113,7 +144,9 @@ object DatabaseModule {
                 MIGRATION_3_4,
                 MIGRATION_4_5,
                 MIGRATION_5_6,
-                MIGRATION_6_7
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+                MIGRATION_8_9
             )
             .build()
 
@@ -128,4 +161,8 @@ object DatabaseModule {
 
     @Provides
     fun provideNotifiedTourDao(db: ConcertWhizDatabase): NotifiedTourDao = db.notifiedTourDao()
+
+    @Provides
+    fun provideMonthlyListeningDao(db: ConcertWhizDatabase): MonthlyListeningDao =
+        db.monthlyListeningDao()
 }

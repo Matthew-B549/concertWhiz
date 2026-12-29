@@ -57,7 +57,8 @@ data class TakeoutImportResult(
     val totalPlaysParsed: Int,
     val uniqueArtistsFound: Int,
     val topArtists: List<ArtistProfile>,
-    val songs: List<SongProfile> = emptyList()
+    val songs: List<SongProfile> = emptyList(),
+    val monthlyRecords: List<MonthlyListeningRecord> = emptyList()
 )
 
 data class BulkImportStats(

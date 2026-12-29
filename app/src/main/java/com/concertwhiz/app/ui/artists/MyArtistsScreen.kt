@@ -57,8 +57,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -212,21 +212,29 @@ fun MyArtistsScreen(
                 )
             }
 
-            TabRow(selectedTabIndex = selectedTab) {
+            ScrollableTabRow(
+                selectedTabIndex = selectedTab,
+                edgePadding = 8.dp
+            ) {
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Artists (${state.followedArtists.size})") }
+                    text = { Text("Artists (${state.followedArtists.size})", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Songs (${state.songs.size})") }
+                    text = { Text("Songs (${state.songs.size})", maxLines = 1) }
                 )
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    text = { Text("Stats") }
+                    text = { Text("Stats", maxLines = 1) }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Timeline", maxLines = 1) }
                 )
             }
 
@@ -278,6 +286,29 @@ fun MyArtistsScreen(
                         selectedTab = 0
                     }
                 )
+                3 -> {
+                    val artistArtMap = remember(state.followedArtists) {
+                        state.followedArtists
+                            .filter { !it.imageUrl.isNullOrBlank() }
+                            .associate { it.normalizedName to it.imageUrl!! }
+                    }
+                    ListeningTimelineTab(
+                        records = state.monthlyRecords,
+                        artistArtworkByNorm = artistArtMap,
+                        onImportTakeoutClick = {
+                            takeoutPickerLauncher.launch(
+                                arrayOf(
+                                    "text/html",
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "application/json",
+                                    "text/plain",
+                                    "*/*"
+                                )
+                            )
+                        }
+                    )
+                }
             }
         }
     }

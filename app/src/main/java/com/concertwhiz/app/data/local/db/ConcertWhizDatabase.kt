@@ -8,9 +8,10 @@ import androidx.room.RoomDatabase
         ArtistEntity::class,
         CachedConcertEntity::class,
         SongEntity::class,
-        NotifiedTourEntity::class
+        NotifiedTourEntity::class,
+        MonthlyListeningEntity::class
     ],
-    version = 7,
+    version = 9,
     exportSchema = false
 )
 abstract class ConcertWhizDatabase : RoomDatabase() {
@@ -18,4 +19,5 @@ abstract class ConcertWhizDatabase : RoomDatabase() {
     abstract fun cachedConcertDao(): CachedConcertDao
     abstract fun songDao(): SongDao
     abstract fun notifiedTourDao(): NotifiedTourDao
+    abstract fun monthlyListeningDao(): MonthlyListeningDao
 }

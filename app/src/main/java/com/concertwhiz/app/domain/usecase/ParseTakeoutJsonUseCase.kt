@@ -5,6 +5,8 @@ import com.concertwhiz.app.core.util.AppResult
 import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.ArtistRelationship
 import com.concertwhiz.app.domain.model.ArtistSource
+import com.concertwhiz.app.domain.model.ListeningItemType
+import com.concertwhiz.app.domain.model.MonthlyListeningRecord
 import com.concertwhiz.app.domain.model.SongProfile
 import com.concertwhiz.app.domain.model.TakeoutImportResult
 import com.concertwhiz.app.domain.model.normalizeArtistName
@@ -19,6 +21,8 @@ import javax.inject.Singleton
 private data class TakeoutWatchEntry(
     val header: String? = null,
     val title: String? = null,
+    val titleUrl: String? = null,
+    val time: String? = null,
     val subtitles: List<TakeoutSubtitle>? = null
 )
 
@@ -52,6 +56,21 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
     private val videoIdRegex = Regex("""[?&]v=([A-Za-z0-9_-]{6,})""")
     private val htmlTagRegex = Regex("""<[^>]+>""")
     private val numericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
+    private val usDateRegex = Regex(
+        """\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},\s+(\d{4})\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val euDateRegex = Regex(
+        """\b\d{1,2}\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val isoYearMonthRegex = Regex("""\b(\d{4})-(0[1-9]|1[0-2])\b""")
+
+    private val monthNameToNumber = mapOf(
+        "jan" to "01", "feb" to "02", "mar" to "03", "apr" to "04",
+        "may" to "05", "jun" to "06", "jul" to "07", "aug" to "08",
+        "sep" to "09", "oct" to "10", "nov" to "11", "dec" to "12"
+    )
 
     fun parse(inputStream: InputStream, maxArtists: Int = 150): AppResult<TakeoutImportResult> {
         val rawText = runCatching { inputStream.bufferedReader().use { it.readText() } }
@@ -194,6 +213,7 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
 
         val countsByNorm = LinkedHashMap<String, Pair<String, Int>>()
         val songsByKey = LinkedHashMap<String, SongProfile>()
+        val monthlyByKey = LinkedHashMap<String, MonthlyListeningRecord>()
         var totalPlays = 0
 
         for (entry in musicEntries) {
@@ -212,6 +232,23 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                 existing.first to (existing.second + 1)
             }
 
+            val yearMonth = extractYearMonth(entry.time)
+            val videoId = entry.titleUrl?.let { videoIdRegex.find(it)?.groupValues?.getOrNull(1) }
+            val thumbUrl = videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+
+            if (yearMonth != null) {
+                accumulateMonthly(
+                    map = monthlyByKey,
+                    yearMonth = yearMonth,
+                    itemType = ListeningItemType.ARTIST,
+                    normalizedKey = norm,
+                    displayName = artistName,
+                    artistName = artistName,
+                    artworkUrl = thumbUrl,
+                    youtubeVideoId = null
+                )
+            }
+
             val rawTitle = entry.title?.removePrefix("Watched ")?.trim().orEmpty()
             if (rawTitle.isNotBlank()) {
                 val key = normalizeSongKey(artistName, rawTitle)
@@ -222,15 +259,39 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                         artistName = artistName,
                         normalizedKey = key,
                         playCount = 1,
-                        source = ArtistSource.YOUTUBE_TAKEOUT
+                        source = ArtistSource.YOUTUBE_TAKEOUT,
+                        artworkUrl = thumbUrl,
+                        youtubeVideoId = videoId
                     )
                 } else {
-                    existingSong.copy(playCount = existingSong.playCount + 1)
+                    existingSong.copy(
+                        playCount = existingSong.playCount + 1,
+                        artworkUrl = existingSong.artworkUrl ?: thumbUrl,
+                        youtubeVideoId = existingSong.youtubeVideoId ?: videoId
+                    )
+                }
+                if (yearMonth != null) {
+                    accumulateMonthly(
+                        map = monthlyByKey,
+                        yearMonth = yearMonth,
+                        itemType = ListeningItemType.SONG,
+                        normalizedKey = key,
+                        displayName = rawTitle,
+                        artistName = artistName,
+                        artworkUrl = thumbUrl,
+                        youtubeVideoId = videoId
+                    )
                 }
             }
         }
 
-        return buildResult(countsByNorm, songsByKey.values.toList(), totalPlays, maxArtists)
+        return buildResult(
+            countsByNorm = countsByNorm,
+            songs = songsByKey.values.toList(),
+            totalItems = totalPlays,
+            maxArtists = maxArtists,
+            monthlyRecords = monthlyByKey.values.toList()
+        )
     }
 
     private data class ParsedHtmlEntry(
@@ -238,7 +299,8 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         val isMusic: Boolean,
         val artistName: String,
         val songTitle: String,
-        val videoId: String?
+        val videoId: String?,
+        val yearMonth: String?
     )
 
     /**
@@ -286,13 +348,18 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                                 rawChannel.endsWith(" - Topic", ignoreCase = true) ||
                                 videoHref.contains("music.youtube.com", ignoreCase = true)
                             val videoId = videoIdRegex.find(videoHref)?.groupValues?.getOrNull(1)
+                            // Extract date ONLY from the timestamp text after the last </a> link,
+                            // so dates inside song/live-album titles (e.g. "January 31, 1970") are ignored.
+                            val timestampTail = contentBody.substring(links.last().range.last + 1)
+                            val yearMonth = extractYearMonth(timestampTail)
                             allEntries.add(
                                 ParsedHtmlEntry(
                                     header = header,
                                     isMusic = isMusic,
                                     artistName = artistName,
                                     songTitle = rawTitle,
-                                    videoId = videoId
+                                    videoId = videoId,
+                                    yearMonth = yearMonth
                                 )
                             )
                         }
@@ -312,6 +379,7 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         val selectedEntries = allEntries.filter { it.isMusic }.ifEmpty { allEntries }
         val countsByNorm = LinkedHashMap<String, Pair<String, Int>>()
         val songsByKey = LinkedHashMap<String, SongProfile>()
+        val monthlyByKey = LinkedHashMap<String, MonthlyListeningRecord>()
         var totalPlays = 0
 
         for (entry in selectedEntries) {
@@ -326,9 +394,22 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                 existing.first to (existing.second + 1)
             }
 
+            val thumbUrl = entry.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+            if (entry.yearMonth != null) {
+                accumulateMonthly(
+                    map = monthlyByKey,
+                    yearMonth = entry.yearMonth,
+                    itemType = ListeningItemType.ARTIST,
+                    normalizedKey = norm,
+                    displayName = entry.artistName,
+                    artistName = entry.artistName,
+                    artworkUrl = thumbUrl,
+                    youtubeVideoId = null
+                )
+            }
+
             if (entry.songTitle.isNotBlank()) {
                 val key = normalizeSongKey(entry.artistName, entry.songTitle)
-                val thumbUrl = entry.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
                 val existingSong = songsByKey[key]
                 songsByKey[key] = if (existingSong == null) {
                     SongProfile(
@@ -347,10 +428,82 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                         youtubeVideoId = existingSong.youtubeVideoId ?: entry.videoId
                     )
                 }
+                if (entry.yearMonth != null) {
+                    accumulateMonthly(
+                        map = monthlyByKey,
+                        yearMonth = entry.yearMonth,
+                        itemType = ListeningItemType.SONG,
+                        normalizedKey = key,
+                        displayName = entry.songTitle,
+                        artistName = entry.artistName,
+                        artworkUrl = thumbUrl,
+                        youtubeVideoId = entry.videoId
+                    )
+                }
             }
         }
 
-        return buildResult(countsByNorm, songsByKey.values.toList(), totalPlays, maxArtists)
+        return buildResult(
+            countsByNorm = countsByNorm,
+            songs = songsByKey.values.toList(),
+            totalItems = totalPlays,
+            maxArtists = maxArtists,
+            monthlyRecords = monthlyByKey.values.toList()
+        )
+    }
+
+    private fun accumulateMonthly(
+        map: MutableMap<String, MonthlyListeningRecord>,
+        yearMonth: String,
+        itemType: ListeningItemType,
+        normalizedKey: String,
+        displayName: String,
+        artistName: String,
+        artworkUrl: String?,
+        youtubeVideoId: String?
+    ) {
+        val composite = "$yearMonth|${itemType.name}|$normalizedKey"
+        val existing = map[composite]
+        map[composite] = if (existing == null) {
+            MonthlyListeningRecord(
+                yearMonth = yearMonth,
+                itemType = itemType,
+                normalizedKey = normalizedKey,
+                displayName = displayName,
+                artistName = artistName,
+                playCount = 1,
+                artworkUrl = artworkUrl,
+                youtubeVideoId = youtubeVideoId
+            )
+        } else {
+            existing.copy(
+                playCount = existing.playCount + 1,
+                artworkUrl = existing.artworkUrl ?: artworkUrl,
+                youtubeVideoId = existing.youtubeVideoId ?: youtubeVideoId
+            )
+        }
+    }
+
+    /** Extracts ONLY `YYYY-MM` (month/year accuracy max) from a timestamp string. */
+    private fun extractYearMonth(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        isoYearMonthRegex.find(raw)?.let { m ->
+            val year = m.groupValues[1].toIntOrNull() ?: return null
+            if (year in 2005..2100) return "${m.groupValues[1]}-${m.groupValues[2]}"
+        }
+        usDateRegex.find(raw)?.let { m ->
+            val year = m.groupValues[2].toIntOrNull() ?: return null
+            if (year !in 2005..2100) return null
+            val month = monthNameToNumber[m.groupValues[1].lowercase().take(3)] ?: return null
+            return "${m.groupValues[2]}-$month"
+        }
+        euDateRegex.find(raw)?.let { m ->
+            val year = m.groupValues[2].toIntOrNull() ?: return null
+            if (year !in 2005..2100) return null
+            val month = monthNameToNumber[m.groupValues[1].lowercase().take(3)] ?: return null
+            return "${m.groupValues[2]}-$month"
+        }
+        return null
     }
 
     private fun extractBetween(
@@ -402,7 +555,8 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         countsByNorm: Map<String, Pair<String, Int>>,
         songs: List<SongProfile>,
         totalItems: Int,
-        maxArtists: Int
+        maxArtists: Int,
+        monthlyRecords: List<MonthlyListeningRecord> = emptyList()
     ): AppResult<TakeoutImportResult> {
         if (countsByNorm.isEmpty()) {
             return AppResult.Error(
@@ -431,7 +585,8 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
                 totalPlaysParsed = totalItems,
                 uniqueArtistsFound = countsByNorm.size,
                 topArtists = profiles,
-                songs = songs
+                songs = songs,
+                monthlyRecords = monthlyRecords
             )
         )
     }

@@ -1,6 +1,7 @@
 package com.concertwhiz.app
 
 import com.concertwhiz.app.core.util.AppResult
+import com.concertwhiz.app.domain.model.ListeningItemType
 import com.concertwhiz.app.domain.usecase.ParseTakeoutJsonUseCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -113,6 +114,35 @@ class ParseTakeoutJsonUseCaseTest {
 
         val zepSong = data.songs.first { it.artistName == "Led Zeppelin" }
         assertEquals("Rock & Roll", zepSong.title)
+
+        // Verify month/year-only monthlyRecords were extracted (YYYY-MM accuracy max)
+        val decTameArtist = data.monthlyRecords.first {
+            it.yearMonth == "2026-12" &&
+                it.itemType == ListeningItemType.ARTIST &&
+                it.normalizedKey == "tameimpala"
+        }
+        assertEquals(2, decTameArtist.playCount)
+        assertTrue(data.monthlyRecords.all { it.yearMonth.matches(Regex("\\d{4}-\\d{2}")) })
+    }
+
+    @Test
+    fun `ignores dates inside song titles when extracting watch-history HTML yearMonth`() {
+        val sampleHtml = """
+            <html><body><div class="mdl-grid">
+            <div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">
+              <div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">YouTube Music<br></p></div>
+              <div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Watched <a href="https://music.youtube.com/watch?v=ee32FzmaHNw">Keep On Chooglin&#39; (Live At The Oakland Coliseum / January 31, 1970)</a><br><a href="https://www.youtube.com/channel/UCRb">Creedence Clearwater Revival - Topic</a><br>Nov 26, 2026, 8:06:08 PM EST<br></div>
+            </div></div>
+            </div></body></html>
+        """.trimIndent()
+
+        val result = parser.parseString(sampleHtml)
+        assertTrue(result is AppResult.Success)
+        val data = (result as AppResult.Success).data
+        assertEquals(
+            setOf("2026-11"),
+            data.monthlyRecords.map { it.yearMonth }.toSet()
+        )
     }
 
     @Test

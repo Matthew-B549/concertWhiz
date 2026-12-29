@@ -5,6 +5,7 @@ import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.BulkImportStats
 import com.concertwhiz.app.domain.model.ConcertEvent
 import com.concertwhiz.app.domain.model.LocationSettings
+import com.concertwhiz.app.domain.model.MonthlyListeningRecord
 import com.concertwhiz.app.domain.model.SetlistSummary
 import com.concertwhiz.app.domain.model.SongProfile
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,7 @@ interface ArtistRepository {
     fun observeFollowedArtists(): Flow<List<ArtistProfile>>
     fun observeSimilarArtists(): Flow<List<ArtistProfile>>
     fun observeAllSongs(): Flow<List<SongProfile>>
+    fun observeMonthlyListening(): Flow<List<MonthlyListeningRecord>>
 
     suspend fun addManualArtist(name: String, genres: List<String> = emptyList(), isPinned: Boolean = false)
     suspend fun togglePin(artistId: Long, pinned: Boolean)
@@ -38,6 +40,7 @@ interface ArtistRepository {
     suspend fun removeSong(songId: Long)
     suspend fun bulkImportArtists(artists: List<ArtistProfile>): BulkImportStats
     suspend fun bulkImportSongs(songs: List<SongProfile>): BulkImportStats
+    suspend fun bulkImportMonthlyListening(records: List<MonthlyListeningRecord>): BulkImportStats
     suspend fun recordArtistListen(artistName: String, trackTitle: String? = null)
     suspend fun refreshMissingArtwork(): Int
     fun startBackgroundArtworkSync()
