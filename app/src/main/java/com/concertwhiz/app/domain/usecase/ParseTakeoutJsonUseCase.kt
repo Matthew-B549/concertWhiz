@@ -30,9 +30,10 @@ private data class TakeoutSubtitle(
 /**
  * Client-side parser for Google Takeout YouTube Music exports.
  *
- * Supports both:
- * 1. CSV library exports (e.g. `music library songs.csv` with `Song Title`, `Album Title`, `Artist Name 1`)
+ * Supports:
+ * 1. HTML watch history exports (e.g. `watch-history.html`, Google Takeout's default format)
  * 2. JSON history exports (e.g. `watch-history.json` / `music-history.json`)
+ * 3. CSV library exports (e.g. `music library songs.csv` with `Song Title`, `Album Title`, `Artist Name 1`)
  *
  * Aggregates artist and song frequency counts without storing any per-play timestamps.
  */
@@ -43,6 +44,14 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         ignoreUnknownKeys = true
         isLenient = true
     }
+
+    private val anchorRegex = Regex(
+        """<a\s+[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val videoIdRegex = Regex("""[?&]v=([A-Za-z0-9_-]{6,})""")
+    private val htmlTagRegex = Regex("""<[^>]+>""")
+    private val numericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
 
     fun parse(inputStream: InputStream, maxArtists: Int = 150): AppResult<TakeoutImportResult> {
         val rawText = runCatching { inputStream.bufferedReader().use { it.readText() } }
@@ -55,11 +64,20 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         if (trimmed.isEmpty()) {
             return AppResult.Error(AppError.ParseError("The selected Takeout file is empty."))
         }
-        return if (trimmed.startsWith("[")) {
-            parseJsonHistory(trimmed, maxArtists)
-        } else {
-            parseCsvLibrary(trimmed, maxArtists)
+        return when {
+            trimmed.startsWith("[") -> parseJsonHistory(trimmed, maxArtists)
+            isHtmlTakeout(trimmed) -> parseHtmlHistory(trimmed, maxArtists)
+            else -> parseCsvLibrary(trimmed, maxArtists)
         }
+    }
+
+    private fun isHtmlTakeout(trimmed: String): Boolean {
+        val head = trimmed.take(512)
+        return head.startsWith("<") && (
+            head.contains("<html", ignoreCase = true) ||
+                head.contains("<!doctype html", ignoreCase = true) ||
+                head.contains("outer-cell", ignoreCase = true)
+            )
     }
 
     private fun parseCsvLibrary(rawCsv: String, maxArtists: Int): AppResult<TakeoutImportResult> {
@@ -213,6 +231,171 @@ class ParseTakeoutJsonUseCase @Inject constructor() {
         }
 
         return buildResult(countsByNorm, songsByKey.values.toList(), totalPlays, maxArtists)
+    }
+
+    private data class ParsedHtmlEntry(
+        val header: String,
+        val isMusic: Boolean,
+        val artistName: String,
+        val songTitle: String,
+        val videoId: String?
+    )
+
+    /**
+     * Linear-time scanner for Google Takeout `watch-history.html` exports (handles 20MB+ files
+     * without regex backtracking or splitting the whole file into a list of strings).
+     */
+    private fun parseHtmlHistory(rawHtml: String, maxArtists: Int): AppResult<TakeoutImportResult> {
+        val cellMarker = """<div class="outer-cell"""
+        val titleStartMarker = """<p class="mdl-typography--title">"""
+        val contentStartMarker = """<div class="content-cell"""
+
+        val allEntries = ArrayList<ParsedHtmlEntry>(1024)
+        var searchPos = rawHtml.indexOf(cellMarker)
+        if (searchPos == -1) {
+            return AppResult.Error(
+                AppError.ParseError("Could not find any Takeout activity entries in this HTML file.")
+            )
+        }
+
+        while (searchPos != -1) {
+            val nextCellPos = rawHtml.indexOf(cellMarker, searchPos + cellMarker.length)
+            val cellEnd = if (nextCellPos == -1) rawHtml.length else nextCellPos
+
+            val header = extractBetween(rawHtml, titleStartMarker, "</p>", searchPos, cellEnd)
+                ?.let { stripTagsAndUnescape(it) }
+                .orEmpty()
+
+            val contentOpen = rawHtml.indexOf(contentStartMarker, searchPos)
+            if (contentOpen != -1 && contentOpen < cellEnd) {
+                val contentTagEnd = rawHtml.indexOf('>', contentOpen)
+                val contentClose = if (contentTagEnd != -1) rawHtml.indexOf("</div>", contentTagEnd) else -1
+                if (contentTagEnd != -1 && contentClose != -1 && contentClose <= cellEnd) {
+                    val contentBody = rawHtml.substring(contentTagEnd + 1, contentClose)
+                    val links = anchorRegex.findAll(contentBody).toList()
+                    if (links.size >= 2) {
+                        val videoHref = links[0].groupValues[1]
+                        val rawTitle = stripTagsAndUnescape(links[0].groupValues[2])
+                            .removePrefix("Watched ")
+                            .trim()
+                        val rawChannel = stripTagsAndUnescape(links[1].groupValues[2])
+                        val artistName = cleanArtistName(rawChannel)
+
+                        if (artistName.isNotBlank() && normalizeArtistName(artistName).isNotBlank()) {
+                            val isMusic = header.equals("YouTube Music", ignoreCase = true) ||
+                                rawChannel.endsWith(" - Topic", ignoreCase = true) ||
+                                videoHref.contains("music.youtube.com", ignoreCase = true)
+                            val videoId = videoIdRegex.find(videoHref)?.groupValues?.getOrNull(1)
+                            allEntries.add(
+                                ParsedHtmlEntry(
+                                    header = header,
+                                    isMusic = isMusic,
+                                    artistName = artistName,
+                                    songTitle = rawTitle,
+                                    videoId = videoId
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            searchPos = nextCellPos
+        }
+
+        if (allEntries.isEmpty()) {
+            return AppResult.Error(
+                AppError.ParseError("No artists were found in this Takeout HTML file.")
+            )
+        }
+
+        val selectedEntries = allEntries.filter { it.isMusic }.ifEmpty { allEntries }
+        val countsByNorm = LinkedHashMap<String, Pair<String, Int>>()
+        val songsByKey = LinkedHashMap<String, SongProfile>()
+        var totalPlays = 0
+
+        for (entry in selectedEntries) {
+            val norm = normalizeArtistName(entry.artistName)
+            if (norm.isBlank()) continue
+
+            totalPlays++
+            val existing = countsByNorm[norm]
+            countsByNorm[norm] = if (existing == null) {
+                entry.artistName to 1
+            } else {
+                existing.first to (existing.second + 1)
+            }
+
+            if (entry.songTitle.isNotBlank()) {
+                val key = normalizeSongKey(entry.artistName, entry.songTitle)
+                val thumbUrl = entry.videoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }
+                val existingSong = songsByKey[key]
+                songsByKey[key] = if (existingSong == null) {
+                    SongProfile(
+                        title = entry.songTitle,
+                        artistName = entry.artistName,
+                        normalizedKey = key,
+                        playCount = 1,
+                        source = ArtistSource.YOUTUBE_TAKEOUT,
+                        artworkUrl = thumbUrl,
+                        youtubeVideoId = entry.videoId
+                    )
+                } else {
+                    existingSong.copy(
+                        playCount = existingSong.playCount + 1,
+                        artworkUrl = existingSong.artworkUrl ?: thumbUrl,
+                        youtubeVideoId = existingSong.youtubeVideoId ?: entry.videoId
+                    )
+                }
+            }
+        }
+
+        return buildResult(countsByNorm, songsByKey.values.toList(), totalPlays, maxArtists)
+    }
+
+    private fun extractBetween(
+        source: String,
+        startMarker: String,
+        endMarker: String,
+        fromIndex: Int,
+        limitIndex: Int
+    ): String? {
+        val start = source.indexOf(startMarker, fromIndex)
+        if (start == -1 || start >= limitIndex) return null
+        val contentStart = start + startMarker.length
+        val end = source.indexOf(endMarker, contentStart)
+        if (end == -1 || end > limitIndex) return null
+        return source.substring(contentStart, end)
+    }
+
+    private fun stripTagsAndUnescape(html: String): String {
+        val noTags = htmlTagRegex.replace(html, "")
+        return unescapeHtml(noTags).trim()
+    }
+
+    private fun unescapeHtml(text: String): String {
+        if (!text.contains('&')) return text
+        val decodedNumeric = numericEntityRegex.replace(text) { match ->
+            val raw = match.groupValues[1]
+            val codePoint = if (raw.startsWith("x", ignoreCase = true)) {
+                raw.substring(1).toIntOrNull(16)
+            } else {
+                raw.toIntOrNull(10)
+            }
+            if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                String(Character.toChars(codePoint))
+            } else {
+                match.value
+            }
+        }
+        return decodedNumeric
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&emsp;", " ")
     }
 
     private fun buildResult(

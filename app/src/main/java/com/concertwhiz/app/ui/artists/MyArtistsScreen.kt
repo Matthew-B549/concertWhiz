@@ -161,6 +161,7 @@ fun MyArtistsScreen(
                 onClick = {
                     takeoutPickerLauncher.launch(
                         arrayOf(
+                            "text/html",
                             "text/csv",
                             "text/comma-separated-values",
                             "application/json",
@@ -176,7 +177,7 @@ fun MyArtistsScreen(
             ) {
                 Icon(Icons.Default.UploadFile, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Import YT Music Takeout (CSV / JSON)")
+                Text("Import YT Music Takeout (HTML / CSV / JSON)")
             }
 
             if (!notificationAccessEnabled) {

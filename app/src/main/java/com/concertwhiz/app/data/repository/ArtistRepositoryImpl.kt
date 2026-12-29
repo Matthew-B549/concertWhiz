@@ -13,6 +13,7 @@ import com.concertwhiz.app.data.remote.mock.MockConcertProvider
 import com.concertwhiz.app.domain.model.ArtistProfile
 import com.concertwhiz.app.domain.model.ArtistRelationship
 import com.concertwhiz.app.domain.model.ArtistSource
+import com.concertwhiz.app.domain.model.BulkImportStats
 import com.concertwhiz.app.domain.model.SongProfile
 import com.concertwhiz.app.domain.model.normalizeArtistName
 import com.concertwhiz.app.domain.model.normalizeSongKey
@@ -63,20 +64,28 @@ class ArtistRepositoryImpl @Inject constructor(
         songDao.deleteById(songId)
     }
 
-    override suspend fun bulkImportSongs(songs: List<SongProfile>) {
+    override suspend fun bulkImportSongs(songs: List<SongProfile>): BulkImportStats {
+        var added = 0
+        var updated = 0
+        var skipped = 0
         for (song in songs) {
             val existing = songDao.findByNormalizedKey(song.normalizedKey)
             if (existing == null) {
                 songDao.upsert(SongEntity.fromDomain(song))
+                added++
             } else {
-                songDao.upsert(
-                    existing.copy(
-                        albumTitle = existing.albumTitle ?: song.albumTitle,
-                        artworkUrl = existing.artworkUrl ?: song.artworkUrl,
-                        youtubeVideoId = existing.youtubeVideoId ?: song.youtubeVideoId,
-                        playCount = maxOf(existing.playCount, song.playCount)
-                    )
+                val merged = existing.copy(
+                    albumTitle = existing.albumTitle ?: song.albumTitle,
+                    artworkUrl = existing.artworkUrl ?: song.artworkUrl,
+                    youtubeVideoId = existing.youtubeVideoId ?: song.youtubeVideoId,
+                    playCount = maxOf(existing.playCount, song.playCount)
                 )
+                if (merged != existing) {
+                    songDao.upsert(merged)
+                    updated++
+                } else {
+                    skipped++
+                }
             }
             // Propagate song thumbnail to the artist if the artist has no image yet
             if (!song.artworkUrl.isNullOrBlank()) {
@@ -86,6 +95,7 @@ class ArtistRepositoryImpl @Inject constructor(
                 }
             }
         }
+        return BulkImportStats(added = added, updated = updated, skipped = skipped)
     }
 
     override fun startBackgroundArtworkSync() {
@@ -323,29 +333,39 @@ class ArtistRepositoryImpl @Inject constructor(
         artistDao.deleteById(artistId)
     }
 
-    override suspend fun bulkImportArtists(artists: List<ArtistProfile>) {
+    override suspend fun bulkImportArtists(artists: List<ArtistProfile>): BulkImportStats {
+        var added = 0
+        var updated = 0
+        var skipped = 0
         for (artist in artists) {
             val existing = artistDao.findByNormalizedName(artist.normalizedName)
             if (existing == null) {
                 artistDao.upsert(ArtistEntity.fromDomain(artist))
+                added++
             } else {
-                // Preserve pinned status & upgrade SIMILAR -> FOLLOWED when imported as a favorite
+                // Preserve pinned status & upgrade SIMILAR -> FOLLOWED when imported as a favorite.
+                // Uses maxOf for playCount/affinityWeight so re-importing never double-counts.
                 val upgradedRelationship = if (artist.relationship == ArtistRelationship.FOLLOWED) {
                     ArtistRelationship.FOLLOWED.name
                 } else {
                     existing.relationship
                 }
-                artistDao.upsert(
-                    existing.copy(
-                        relationship = upgradedRelationship,
-                        playCount = maxOf(existing.playCount, artist.playCount),
-                        affinityWeight = maxOf(existing.affinityWeight, artist.affinityWeight),
-                        mbid = existing.mbid ?: artist.mbid,
-                        imageUrl = existing.imageUrl ?: artist.imageUrl
-                    )
+                val merged = existing.copy(
+                    relationship = upgradedRelationship,
+                    playCount = maxOf(existing.playCount, artist.playCount),
+                    affinityWeight = maxOf(existing.affinityWeight, artist.affinityWeight),
+                    mbid = existing.mbid ?: artist.mbid,
+                    imageUrl = existing.imageUrl ?: artist.imageUrl
                 )
+                if (merged != existing) {
+                    artistDao.upsert(merged)
+                    updated++
+                } else {
+                    skipped++
+                }
             }
         }
+        return BulkImportStats(added = added, updated = updated, skipped = skipped)
     }
 
     override suspend fun syncFromLastFm(username: String): AppResult<Int> {

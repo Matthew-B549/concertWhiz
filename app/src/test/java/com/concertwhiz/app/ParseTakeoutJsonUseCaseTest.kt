@@ -72,6 +72,50 @@ class ParseTakeoutJsonUseCaseTest {
     }
 
     @Test
+    fun `parses YouTube Music watch-history HTML, filters non-music, decodes entities, and extracts video IDs`() {
+        val sampleHtml = """
+            <html><head><title>My Activity History</title></head><body><div class="mdl-grid">
+            <div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">
+              <div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">YouTube Music<br></p></div>
+              <div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Watched <a href="https://music.youtube.com/watch?v=GwKYErIF3VE">Why Won&#39;t They Talk To Me?</a><br><a href="https://www.youtube.com/channel/UC1">Tame Impala - Topic</a><br>Dec 26, 2026, 12:39:19 AM EST<br></div>
+            </div></div>
+            <div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">
+              <div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">YouTube Music<br></p></div>
+              <div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Watched <a href="https://music.youtube.com/watch?v=GwKYErIF3VE">Why Won&#39;t They Talk To Me?</a><br><a href="https://www.youtube.com/channel/UC1">Tame Impala - Topic</a><br>Dec 25, 2026, 11:00:00 PM EST<br></div>
+            </div></div>
+            <div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">
+              <div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">YouTube Music<br></p></div>
+              <div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Watched <a href="https://music.youtube.com/watch?v=abc12345678">Rock &amp; Roll</a><br><a href="https://www.youtube.com/channel/UC2">Led Zeppelin - Topic</a><br>Dec 24, 2026<br></div>
+            </div></div>
+            <div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid">
+              <div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">YouTube<br></p></div>
+              <div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Watched <a href="https://www.youtube.com/watch?v=tech1234567">PCB Design Tutorial</a><br><a href="https://www.youtube.com/channel/UC3">Electronics Lab</a><br>Dec 24, 2026<br></div>
+            </div></div>
+            </div></body></html>
+        """.trimIndent()
+
+        val result = parser.parseString(sampleHtml)
+        assertTrue(result is AppResult.Success)
+        val data = (result as AppResult.Success).data
+
+        assertEquals(3, data.totalPlaysParsed)
+        assertEquals(2, data.uniqueArtistsFound)
+        assertEquals("Tame Impala", data.topArtists[0].name)
+        assertEquals(2, data.topArtists[0].playCount)
+        assertEquals("Led Zeppelin", data.topArtists[1].name)
+        assertEquals(1, data.topArtists[1].playCount)
+
+        val tameSong = data.songs.first { it.artistName == "Tame Impala" }
+        assertEquals("Why Won't They Talk To Me?", tameSong.title)
+        assertEquals(2, tameSong.playCount)
+        assertEquals("GwKYErIF3VE", tameSong.youtubeVideoId)
+        assertEquals("https://i.ytimg.com/vi/GwKYErIF3VE/hqdefault.jpg", tameSong.artworkUrl)
+
+        val zepSong = data.songs.first { it.artistName == "Led Zeppelin" }
+        assertEquals("Rock & Roll", zepSong.title)
+    }
+
+    @Test
     fun `returns ParseError on invalid content`() {
         val result = parser.parseString("{not valid json")
         assertTrue(result is AppResult.Error)

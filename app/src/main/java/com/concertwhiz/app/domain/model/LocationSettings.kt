@@ -59,3 +59,9 @@ data class TakeoutImportResult(
     val topArtists: List<ArtistProfile>,
     val songs: List<SongProfile> = emptyList()
 )
+
+data class BulkImportStats(
+    val added: Int = 0,
+    val updated: Int = 0,
+    val skipped: Int = 0
+)

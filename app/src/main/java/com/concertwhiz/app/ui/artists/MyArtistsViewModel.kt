@@ -237,15 +237,37 @@ class MyArtistsViewModel @Inject constructor(
             when (result) {
                 is AppResult.Success -> {
                     val parsed = result.data
-                    artistRepository.bulkImportArtists(parsed.topArtists)
-                    if (parsed.songs.isNotEmpty()) {
+                    val artistStats = artistRepository.bulkImportArtists(parsed.topArtists)
+                    val songStats = if (parsed.songs.isNotEmpty()) {
                         artistRepository.bulkImportSongs(parsed.songs)
+                    } else {
+                        com.concertwhiz.app.domain.model.BulkImportStats()
                     }
                     artistRepository.startBackgroundArtworkSync()
+
+                    val nothingChanged = artistStats.added == 0 &&
+                        artistStats.updated == 0 &&
+                        songStats.added == 0 &&
+                        songStats.updated == 0
+
+                    val message = if (nothingChanged) {
+                        "Already imported — no new artists or plays added (duplicates skipped)."
+                    } else {
+                        val parts = buildList {
+                            if (artistStats.added > 0) add("${artistStats.added} new artists")
+                            if (artistStats.updated > 0) add("${artistStats.updated} updated artists")
+                            if (songStats.added > 0) add("${songStats.added} new songs")
+                            if (songStats.updated > 0) add("${songStats.updated} updated songs")
+                        }
+                        val skippedTotal = artistStats.skipped + songStats.skipped
+                        val suffix = if (skippedTotal > 0) " (duplicates skipped)" else ""
+                        "Imported ${parts.joinToString(", ")} from YouTube Music$suffix."
+                    }
+
                     _uiState.update {
                         it.copy(
                             isImporting = false,
-                            statusMessage = "Imported ${parsed.topArtists.size} artists & ${parsed.songs.size} songs from YouTube Music.",
+                            statusMessage = message,
                             errorMessage = null
                         )
                     }

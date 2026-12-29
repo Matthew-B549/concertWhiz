@@ -2,6 +2,7 @@ package com.concertwhiz.app.domain.repository
 
 import com.concertwhiz.app.core.util.AppResult
 import com.concertwhiz.app.domain.model.ArtistProfile
+import com.concertwhiz.app.domain.model.BulkImportStats
 import com.concertwhiz.app.domain.model.ConcertEvent
 import com.concertwhiz.app.domain.model.LocationSettings
 import com.concertwhiz.app.domain.model.SetlistSummary
@@ -35,8 +36,8 @@ interface ArtistRepository {
     suspend fun togglePin(artistId: Long, pinned: Boolean)
     suspend fun removeArtist(artistId: Long)
     suspend fun removeSong(songId: Long)
-    suspend fun bulkImportArtists(artists: List<ArtistProfile>)
-    suspend fun bulkImportSongs(songs: List<SongProfile>)
+    suspend fun bulkImportArtists(artists: List<ArtistProfile>): BulkImportStats
+    suspend fun bulkImportSongs(songs: List<SongProfile>): BulkImportStats
     suspend fun recordArtistListen(artistName: String, trackTitle: String? = null)
     suspend fun refreshMissingArtwork(): Int
     fun startBackgroundArtworkSync()
